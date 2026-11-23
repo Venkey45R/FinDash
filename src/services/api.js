@@ -168,6 +168,21 @@ export const fetchSyncStatus = async () => {
   return res.json();
 };
 
+// ─── Live Gold Price (per gram in INR) ───
+
+export const fetchLiveGoldPrice = async () => {
+  try {
+    const res = await fetch(`${API_BASE}/instruments/gold-price`, { headers: getHeaders(false) });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && data.price) return data;
+    }
+  } catch (e) {
+    console.warn('[API] Failed to fetch live gold price:', e.message);
+  }
+  return null;
+};
+
 // ─── Single Instrument Live Price ───
 
 export const fetchLivePrice = async (symbol = '', type = '', name = '', exchange = 'NSE') => {
@@ -193,6 +208,7 @@ export const fetchLivePrice = async (symbol = '', type = '', name = '', exchange
           changePercent: data.changePercent,
           date: data.date,
           type: data.type,
+          unit: data.unit,
         };
       }
     }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Plus,
   TrendingUp,
@@ -7,22 +7,18 @@ import {
   Briefcase,
   ChevronRight,
   RefreshCw,
-  Clock,
   Loader2,
   Globe,
   Shield,
   Gem,
   Banknote,
   Home,
-  Landmark,
 } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext.jsx';
 import { calculateCategoryTotal, groupCategoryEntries } from '../utils/calculations.js';
 import { formatINR } from '../utils/format.js';
 import AddInvestmentModal from './AddInvestmentModal.jsx';
 import HoldingsTableModal from './HoldingsTableModal.jsx';
-
-const dotColors = ['bg-teal-500', 'bg-blue-500', 'bg-indigo-500', 'bg-amber-500', 'bg-emerald-500'];
 
 const subCategoryIcons = {
   STOCKS: TrendingUp,
@@ -48,9 +44,6 @@ const HoldingsView = () => {
     entries: [],
   });
 
-  // Removed auto-sync on mount per user request. 
-  // It runs at 3:45 PM daily via backend and manually via the Sync button.
-
   const handleOpenTable = (category, groupTitle = '', entries = []) => {
     setTableModalState({
       isOpen: true,
@@ -60,8 +53,6 @@ const HoldingsView = () => {
       entries: entries.length > 0 ? entries : category.entries || [],
     });
   };
-
-
 
   const handleCloseTable = () => {
     setTableModalState({
@@ -76,12 +67,11 @@ const HoldingsView = () => {
   const handleSaveEntryEdit = async (categoryId, entryId, updates) => {
     try {
       await updateEntry(categoryId, entryId, updates);
-      // Update local modal entries as well
       setTableModalState((prev) => ({
         ...prev,
         entries: prev.entries.map((e) => (e._id === entryId ? { ...e, ...updates } : e)),
       }));
-      showToast('Holding updated successfully');
+      showToast('Holding updated successfully', 'success');
     } catch (e) {
       console.error(e);
       showToast('Failed to update holding', 'error');
@@ -89,9 +79,7 @@ const HoldingsView = () => {
   };
 
   const handleDeleteEntry = async (categoryId, entryId) => {
-    // Rely on context soft-delete / undo functionality
     await deleteEntry(categoryId, entryId);
-    // Remove from table modal state if open
     setTableModalState((prev) => ({
       ...prev,
       entries: prev.entries.filter((e) => e._id !== entryId),
@@ -105,7 +93,7 @@ const HoldingsView = () => {
 
   return (
     <section>
-      {/* Header with + Add Investment Action & Daily 4 PM Auto-Sync */}
+      {/* Header with + Add Investment Action & Sync Prices */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
           <div className="flex items-center gap-3 flex-wrap">
@@ -125,10 +113,10 @@ const HoldingsView = () => {
 
         <div className="flex items-center gap-2.5 shrink-0">
           <button
-            onClick={() => syncPrices()}
+            onClick={() => syncPrices(true)}
             disabled={syncingPrices}
             className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-white dark:bg-slate-800 border border-gray-200 dark:border-gray-700 hover:border-teal-500 text-gray-700 dark:text-gray-200 hover:text-teal-600 dark:hover:text-teal-400 text-sm font-semibold rounded-xl shadow-2xs hover:shadow-xs transition-all duration-200 disabled:opacity-60"
-            title="Sync live prices for all stocks and mutual funds"
+            title="Sync live prices for all stocks, mutual funds, and gold"
           >
             {syncingPrices ? (
               <Loader2 className="w-4 h-4 animate-spin text-teal-600 dark:text-teal-400" />
@@ -156,7 +144,7 @@ const HoldingsView = () => {
           </div>
           <h4 className="text-base font-bold text-gray-900 dark:text-white mb-1">No Active Holdings</h4>
           <p className="text-sm text-gray-500 dark:text-gray-400 max-w-sm mx-auto mb-4">
-            You don't have any stocks, mutual funds, or assets recorded yet.
+            You don't have any stocks, mutual funds, gold, or assets recorded yet.
           </p>
           <button
             onClick={() => setIsAddModalOpen(true)}
@@ -168,9 +156,13 @@ const HoldingsView = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-          {activeAssetCategories.map((cat, ci) => {
+          {activeAssetCategories.map((cat) => {
             const catTotal = calculateCategoryTotal(cat);
             const subGroups = groupCategoryEntries(cat.entries || [], cat.name);
+            const isGoldCategory = (cat.name || '').toLowerCase().includes('gold');
+            const totalGrams = isGoldCategory
+              ? (cat.entries || []).reduce((sum, e) => sum + (Number(e.grams) || Number(e.quantity) || 0), 0)
+              : 0;
 
             return (
               <div
@@ -184,6 +176,7 @@ const HoldingsView = () => {
                       <h4 className="text-base font-bold text-gray-900 dark:text-white">{cat.name}</h4>
                       <span className="text-xs text-gray-500 dark:text-gray-400 font-medium">
                         {cat.entries?.length || 0} {cat.entries?.length === 1 ? 'total item' : 'total items'}
+                        {isGoldCategory && totalGrams > 0 && ` · ${totalGrams} gm total`}
                       </span>
                     </div>
                   </div>
@@ -194,7 +187,7 @@ const HoldingsView = () => {
                   </div>
                 </div>
 
-                {/* Summarized Sub-groups List (No Accordion) */}
+                {/* Summarized Sub-groups List */}
                 <div className="flex-1 p-0 divide-y divide-gray-100 dark:divide-gray-700/60">
                   {subGroups.map((group) => {
                     const SubIcon = subCategoryIcons[group.icon] || subCategoryIcons[group.key] || Briefcase;
@@ -217,7 +210,7 @@ const HoldingsView = () => {
                               </h5>
                             </div>
                             <span className="text-xs text-gray-400 dark:text-gray-500">
-                              Invested: {formatINR(group.invested)}
+                              {group.grams > 0 ? `${group.grams} gm · ` : ''}Invested: {formatINR(group.invested)}
                             </span>
                           </div>
                         </div>

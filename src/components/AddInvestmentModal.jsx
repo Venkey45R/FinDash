@@ -5,9 +5,10 @@ import {
   Check,
   Loader2,
   TrendingUp,
+  Gem,
 } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext.jsx';
-import { searchInstruments, fetchLivePrice } from '../services/api.js';
+import { searchInstruments, fetchLivePrice, fetchLiveGoldPrice } from '../services/api.js';
 import { searchCatalog } from '../data/instrumentsData.js';
 import { formatINR } from '../utils/format.js';
 
@@ -28,6 +29,9 @@ const AddInvestmentModal = ({ isOpen, onClose }) => {
     investedAmount: '',
     currentValue: '',
     purchaseDate: new Date().toISOString().split('T')[0],
+    // Gold-specific
+    grams: '',
+    pricePerGram: '',
   });
 
   const [submitting, setSubmitting] = useState(false);
@@ -39,6 +43,11 @@ const AddInvestmentModal = ({ isOpen, onClose }) => {
   const isDomesticEquity = useMemo(() => {
     const cat = (selectedCategoryName || '').toLowerCase();
     return cat.includes('dom') || cat.includes('stock') || cat.includes('equity');
+  }, [selectedCategoryName]);
+
+  const isGoldCategory = useMemo(() => {
+    const cat = (selectedCategoryName || '').toLowerCase();
+    return cat.includes('gold');
   }, [selectedCategoryName]);
 
   // Reset modal state on open
@@ -59,6 +68,8 @@ const AddInvestmentModal = ({ isOpen, onClose }) => {
         investedAmount: '',
         currentValue: '',
         purchaseDate: new Date().toISOString().split('T')[0],
+        grams: '',
+        pricePerGram: '',
       });
 
       document.body.style.overflow = 'hidden';
@@ -134,6 +145,25 @@ const AddInvestmentModal = ({ isOpen, onClose }) => {
     return () => clearTimeout(timer);
   }, [searchQuery, isDomesticEquity]);
 
+  // Auto-fetch live gold price when Gold category is selected
+  useEffect(() => {
+    if (!isGoldCategory) return;
+    setIsFetchingLivePrice(true);
+    setLivePriceData(null);
+    fetchLiveGoldPrice()
+      .then((data) => {
+        if (data && data.price > 0) {
+          setLivePriceData(data);
+          setFormData((prev) => ({
+            ...prev,
+            pricePerGram: prev.pricePerGram || String(data.price),
+          }));
+        }
+      })
+      .catch(() => {})
+      .finally(() => setIsFetchingLivePrice(false));
+  }, [isGoldCategory]);
+
   const handleSelectCategory = (catName) => {
     setSelectedCategoryName(catName);
     setSelectedInstrument(null);
@@ -148,6 +178,8 @@ const AddInvestmentModal = ({ isOpen, onClose }) => {
       averageBuyPrice: '',
       investedAmount: '',
       currentValue: '',
+      grams: '',
+      pricePerGram: '',
     }));
   };
 
@@ -192,13 +224,18 @@ const AddInvestmentModal = ({ isOpen, onClose }) => {
   };
 
   const calculatedInvested = useMemo(() => {
+    if (isGoldCategory && formData.grams && formData.pricePerGram) {
+      const g = parseFloat(formData.grams) || 0;
+      const ppg = parseFloat(formData.pricePerGram) || 0;
+      return g * ppg;
+    }
     if (isDomesticEquity && (selectedInstrument || (formData.quantity && formData.averageBuyPrice))) {
       const q = parseFloat(formData.quantity) || 0;
       const p = parseFloat(formData.averageBuyPrice) || 0;
       return q * p;
     }
     return parseFloat(formData.investedAmount) || 0;
-  }, [isDomesticEquity, selectedInstrument, formData]);
+  }, [isGoldCategory, isDomesticEquity, selectedInstrument, formData]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -209,7 +246,34 @@ const AddInvestmentModal = ({ isOpen, onClose }) => {
         (c) => c.name.toLowerCase() === selectedCategoryName.toLowerCase()
       ) || assetCategories[0];
 
-      if (isDomesticEquity && selectedInstrument) {
+      if (isGoldCategory) {
+        // ── Gold submission ──
+        const name = formData.holdingName.trim() || 'Physical Gold';
+        const goldGrams = parseFloat(formData.grams);
+        const ppg = parseFloat(formData.pricePerGram);
+
+        if (!goldGrams || goldGrams <= 0) {
+          showToast('Please enter valid grams of gold', 'error');
+          setSubmitting(false);
+          return;
+        }
+        if (!ppg || ppg <= 0) {
+          showToast('Please enter the price per gram', 'error');
+          setSubmitting(false);
+          return;
+        }
+
+        await addInvestment({
+          type: 'GOLD',
+          name,
+          categoryName: selectedCategoryName,
+          grams: goldGrams,
+          pricePerGram: ppg,
+          currentValue: parseFloat((goldGrams * (livePriceData?.price || ppg)).toFixed(2)),
+          purchaseDate: formData.purchaseDate,
+        });
+
+      } else if (isDomesticEquity && selectedInstrument) {
         const qty = parseFloat(formData.quantity);
         const price = parseFloat(formData.averageBuyPrice);
 
@@ -521,6 +585,109 @@ const AddInvestmentModal = ({ isOpen, onClose }) => {
                 />
               </div>
             </div>
+          ) : isGoldCategory ? (
+            /* ── GOLD CATEGORY — Grams-based Input ── */
+            <div className="space-y-4">
+              {/* Gold Live Price Banner */}
+              {isFetchingLivePrice && (
+                <div className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400 font-medium">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Fetching today's gold price...</span>
+                </div>
+              )}
+              {!isFetchingLivePrice && livePriceData && (
+                <div className="p-2.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2">
+                    <Gem className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                    <div>
+                      <span className="text-slate-600 dark:text-slate-300">Live Gold Rate: </span>
+                      <strong className="text-amber-700 dark:text-amber-300">{formatINR(livePriceData.price)}/gm</strong>
+                      {livePriceData.changePercent != null && (
+                        <span className={`ml-1.5 text-[10px] font-bold px-1 py-0.5 rounded ${
+                          livePriceData.changePercent >= 0
+                            ? 'bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300'
+                            : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                        }`}>
+                          {livePriceData.changePercent >= 0 ? '+' : ''}{livePriceData.changePercent}%
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFormData((prev) => ({ ...prev, pricePerGram: String(livePriceData.price) }))}
+                    className="text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline"
+                  >
+                    Use Rate
+                  </button>
+                </div>
+              )}
+
+              {/* Asset Name */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Asset Name <span className="text-slate-400 font-normal">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={formData.holdingName}
+                  onChange={(e) => setFormData({ ...formData, holdingName: e.target.value })}
+                  placeholder="e.g. Jewellery, Coins, Bars..."
+                  className="w-full px-3.5 py-2.5 bg-slate-50/70 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 transition-all"
+                  autoFocus
+                />
+              </div>
+
+              {/* Grams & Price Per Gram */}
+              <div className="grid grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Weight (grams)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min="0.001"
+                      step="any"
+                      required
+                      value={formData.grams}
+                      onChange={(e) => setFormData({ ...formData, grams: e.target.value })}
+                      placeholder="e.g. 10.5"
+                      className="w-full pl-3.5 pr-9 py-2.5 bg-slate-50/70 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 transition-all"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">gm</span>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Buy Price / gram (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="any"
+                    required
+                    value={formData.pricePerGram}
+                    onChange={(e) => setFormData({ ...formData, pricePerGram: e.target.value })}
+                    placeholder="e.g. 9800"
+                    className="w-full px-3.5 py-2.5 bg-slate-50/70 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white font-bold focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Purchase Date */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Purchase Date
+                </label>
+                <input
+                  type="date"
+                  value={formData.purchaseDate}
+                  onChange={(e) => setFormData({ ...formData, purchaseDate: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-slate-50/70 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                />
+              </div>
+            </div>
           ) : (
             /* NON-DOMESTIC CATEGORIES (Clean & Direct) */
             <div className="space-y-4">
@@ -587,9 +754,24 @@ const AddInvestmentModal = ({ isOpen, onClose }) => {
 
           {/* Calculated Total Banner */}
           {calculatedInvested > 0 && (
-            <div className="p-3 rounded-xl bg-teal-50/80 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-900/60 flex items-center justify-between text-xs">
-              <span className="text-slate-600 dark:text-slate-400 font-semibold">Total Cost Basis:</span>
-              <span className="font-extrabold text-sm text-teal-700 dark:text-teal-300">{formatINR(calculatedInvested)}</span>
+            <div className={`p-3 rounded-xl border flex items-center justify-between text-xs ${
+              isGoldCategory
+                ? 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/60'
+                : 'bg-teal-50/80 dark:bg-teal-950/40 border-teal-200 dark:border-teal-900/60'
+            }`}>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-slate-600 dark:text-slate-400 font-semibold">
+                  {isGoldCategory ? 'Cost at Buy Rate:' : 'Total Cost Basis:'}
+                </span>
+                {isGoldCategory && formData.grams && livePriceData?.price && (
+                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                    Current value: {formatINR((parseFloat(formData.grams) || 0) * livePriceData.price)}
+                  </span>
+                )}
+              </div>
+              <span className={`font-extrabold text-sm ${
+                isGoldCategory ? 'text-amber-700 dark:text-amber-300' : 'text-teal-700 dark:text-teal-300'
+              }`}>{formatINR(calculatedInvested)}</span>
             </div>
           )}
 

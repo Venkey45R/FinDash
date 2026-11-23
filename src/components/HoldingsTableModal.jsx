@@ -98,6 +98,19 @@ function getTableLayout(categoryName = '', groupTitle = '') {
   if (cat.includes('gold') || cat.includes('silver')) {
     icon = Gem;
     nameLabel = 'Gold Asset';
+    // Gold gets its own dedicated mode with grams column
+    return {
+      mode: 'gold',
+      icon: Gem,
+      columns: [
+        { key: 'name', label: 'Gold Asset', align: 'left' },
+        { key: 'grams', label: 'Weight (gm)', align: 'center' },
+        { key: 'rate', label: 'Buy & Live Rate/gm', align: 'right' },
+        { key: '1d', label: '1D Change', align: 'center' },
+        { key: 'invested', label: 'Invested', align: 'right' },
+        { key: 'current', label: 'Current Value', align: 'right' },
+      ],
+    };
   } else if (cat.includes('debt') || cat.includes('bond') || cat.includes('ppf') || cat.includes('epf')) {
     icon = Shield;
     nameLabel = 'Instrument';
@@ -167,13 +180,25 @@ const HoldingsTableModal = ({
     );
   });
 
-  // Calculate Group Totals — always derive invested from qty × avg price for market assets
+  const isGoldMode = layout.mode === 'gold';
+
+  // Calculate Group Totals — always derive invested from qty/grams × avg price for market assets
   const computeInvested = (e) => {
+    if (isGoldMode || e.subCategory === 'GOLD' || e.grams > 0) {
+      const g = Number(e.grams) || Number(e.quantity) || 0;
+      const ppg = Number(e.pricePerGram) || Number(e.averageBuyPrice) || 0;
+      if (g > 0 && ppg > 0) return g * ppg;
+    }
     if (e.quantity > 0 && e.averageBuyPrice > 0) return Number(e.quantity) * Number(e.averageBuyPrice);
     if (e.units > 0 && e.averageNAV > 0) return Number(e.units) * Number(e.averageNAV);
     return Number(e.investedAmount) || 0;
   };
   const computeCurrent = (e) => {
+    if (isGoldMode || e.subCategory === 'GOLD' || e.grams > 0) {
+      const g = Number(e.grams) || Number(e.quantity) || 0;
+      const liveRate = Number(e.latestPrice) || Number(e.currentPrice) || Number(e.pricePerGram) || Number(e.averageBuyPrice) || 0;
+      if (g > 0 && liveRate > 0) return g * liveRate;
+    }
     if (e.quantity > 0 && e.latestPrice > 0) return Number(e.quantity) * Number(e.latestPrice);
     if (e.units > 0 && e.latestNAV > 0) return Number(e.units) * Number(e.latestNAV);
     return Number(e.currentValue) || computeInvested(e);
@@ -194,6 +219,8 @@ const HoldingsTableModal = ({
       currentValue: entry.currentValue || entry.investedAmount || '',
       quantity: entry.quantity || '',
       averageBuyPrice: entry.averageBuyPrice || '',
+      grams: entry.grams || entry.quantity || '',
+      pricePerGram: entry.pricePerGram || entry.averageBuyPrice || '',
       units: entry.units || '',
       averageNAV: entry.averageNAV || '',
       isSip: entry.isSip || false,
@@ -203,6 +230,28 @@ const HoldingsTableModal = ({
   };
 
   const handleSaveInlineEdit = (entry) => {
+    if (isGoldMode || entry.subCategory === 'GOLD') {
+      const g = parseFloat(editFormData.grams) || parseFloat(editFormData.quantity) || 0;
+      const ppg = parseFloat(editFormData.pricePerGram) || parseFloat(editFormData.averageBuyPrice) || 0;
+      const invested = g > 0 && ppg > 0 ? parseFloat((g * ppg).toFixed(2)) : (parseFloat(editFormData.investedAmount) || entry.investedAmount || 0);
+      const liveRate = entry.latestPrice || entry.currentPrice || ppg;
+      const current = g > 0 && liveRate > 0 ? parseFloat((g * liveRate).toFixed(2)) : (parseFloat(editFormData.currentValue) || invested);
+
+      onEdit(categoryId, entry._id, {
+        name: editFormData.name || entry.name,
+        investedAmount: invested,
+        currentValue: current,
+        grams: g,
+        pricePerGram: ppg,
+        quantity: g,
+        averageBuyPrice: ppg,
+        subCategory: 'GOLD',
+        valuationType: 'MARKET',
+      });
+      setInlineEditingId(null);
+      return;
+    }
+
     const qty = parseFloat(editFormData.quantity) || 0;
     const price = parseFloat(editFormData.averageBuyPrice) || 0;
     const units = parseFloat(editFormData.units) || 0;
@@ -262,6 +311,181 @@ const HoldingsTableModal = ({
   };
 
   // --- Render Helpers ---
+
+  const renderGoldRow = (entry) => {
+    const inv = computeInvested(entry);
+    const cur = computeCurrent(entry);
+    const grams = Number(entry.grams) || Number(entry.quantity) || 0;
+    const buyPrice = Number(entry.pricePerGram) || Number(entry.averageBuyPrice) || 0;
+    const livePrice = Number(entry.latestPrice) || Number(entry.currentPrice) || buyPrice;
+    const dayChg = entry.dailyChange;
+    const dayChgPct = entry.dailyChangePercent;
+    const has1D = dayChgPct !== undefined && dayChgPct !== null;
+    const is1DPos = has1D && dayChgPct >= 0;
+    const gl = cur - inv;
+    const isGain = gl >= 0;
+
+    return (
+      <tr
+        key={entry._id}
+        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors group"
+      >
+        {/* Name */}
+        <td className="py-3.5 px-5">
+          <div className="flex items-center gap-2">
+            <span className="w-5 h-5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Gem className="w-3 h-3" />
+            </span>
+            <span className="font-semibold text-slate-900 dark:text-white text-[13px]">
+              {entry.name}
+            </span>
+          </div>
+        </td>
+
+        {/* Grams */}
+        <td className="py-3.5 px-4 text-center">
+          <span className="font-bold text-xs px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200/60 dark:border-amber-800/50 text-amber-800 dark:text-amber-300">
+            {grams > 0 ? `${grams} gm` : '—'}
+          </span>
+        </td>
+
+        {/* Buy & Live Rate per gram */}
+        <td className="py-3.5 px-4 text-right text-slate-700 dark:text-slate-300">
+          {buyPrice > 0 && (
+            <span className="block text-slate-500 dark:text-slate-400 text-[11px]">
+              Buy: {formatINR(buyPrice)}/gm
+            </span>
+          )}
+          {livePrice > 0 ? (
+            <span className="font-bold text-amber-700 dark:text-amber-300 text-xs block">
+              Live: {formatINR(livePrice)}/gm
+            </span>
+          ) : (
+            <span className="text-slate-400">—</span>
+          )}
+        </td>
+
+        {/* 1D Change */}
+        <td className="py-3.5 px-4 text-center">
+          {has1D ? (
+            <span className={`text-xs font-semibold ${
+              is1DPos ? 'text-teal-600 dark:text-teal-400' : 'text-red-500 dark:text-red-400'
+            }`}>
+              {is1DPos ? '+' : ''}{dayChgPct}%
+              {dayChg !== null && dayChg !== undefined && (
+                <span className="text-[10px] opacity-75 font-normal ml-1">
+                  ({is1DPos ? '+' : ''}₹{Math.abs(dayChg).toFixed(0)}/gm)
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="text-slate-400 text-xs">—</span>
+          )}
+        </td>
+
+        {/* Invested */}
+        <td className="py-3.5 px-4 text-right text-slate-600 dark:text-slate-400 font-medium">
+          {formatINR(inv)}
+        </td>
+
+        {/* Current Value + Gain/Loss + Actions */}
+        <td className="py-3.5 px-5 text-right font-bold text-slate-900 dark:text-white">
+          <div className="flex items-center justify-end gap-2">
+            <div>
+              <span className="block">{formatINR(cur)}</span>
+              {inv > 0 && gl !== 0 && (
+                <span className={`text-[10px] font-medium block ${isGain ? 'text-teal-600 dark:text-teal-400' : 'text-red-500 dark:text-red-400'}`}>
+                  {isGain ? '+' : ''}{formatINR(gl)} ({isGain ? '+' : ''}{inv > 0 ? ((gl / inv) * 100).toFixed(1) : 0}%)
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+              <button
+                onClick={() => handleStartInlineEdit(entry)}
+                className="p-1 text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                title="Edit"
+              >
+                <Pencil className="w-3 h-3" />
+              </button>
+              <button
+                onClick={() => onDelete(categoryId, entry._id, entry.name)}
+                className="p-1 text-slate-400 hover:text-red-500 rounded hover:bg-red-50 dark:hover:bg-slate-700 transition-colors"
+                title="Delete"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
+  const renderGoldEditRow = (entry) => {
+    const g = parseFloat(editFormData.grams) || parseFloat(editFormData.quantity) || 0;
+    const ppg = parseFloat(editFormData.pricePerGram) || parseFloat(editFormData.averageBuyPrice) || 0;
+    const inv = g > 0 && ppg > 0 ? g * ppg : (parseFloat(editFormData.investedAmount) || entry.investedAmount || 0);
+    const liveRate = entry.latestPrice || entry.currentPrice || ppg;
+    const cur = g > 0 && liveRate > 0 ? g * liveRate : (parseFloat(editFormData.currentValue) || inv);
+
+    return (
+      <tr key={entry._id} className="bg-amber-50/40 dark:bg-amber-950/20">
+        <td className="py-2.5 px-5">
+          <input
+            type="text"
+            value={editFormData.name}
+            onChange={(e) => setEditFormData({ ...editFormData, name: e.target.value })}
+            className="w-full px-2 py-1 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded text-xs text-slate-900 dark:text-white font-medium"
+            autoFocus
+          />
+        </td>
+        <td className="py-2.5 px-4 text-center">
+          <div className="inline-flex items-center gap-1 justify-center">
+            <input
+              type="number"
+              step="any"
+              min="0.001"
+              value={editFormData.grams}
+              onChange={(e) => setEditFormData({ ...editFormData, grams: e.target.value, quantity: e.target.value })}
+              placeholder="gm"
+              className="w-20 px-2 py-1 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded text-xs text-center text-slate-900 dark:text-white font-bold"
+            />
+            <span className="text-[10px] text-slate-400 font-semibold">gm</span>
+          </div>
+        </td>
+        <td className="py-2.5 px-4 text-right">
+          <input
+            type="number"
+            step="any"
+            min="0.01"
+            value={editFormData.pricePerGram}
+            onChange={(e) => setEditFormData({ ...editFormData, pricePerGram: e.target.value, averageBuyPrice: e.target.value })}
+            placeholder="₹/gm"
+            className="w-24 px-2 py-1 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded text-xs text-right text-slate-900 dark:text-white font-bold"
+          />
+        </td>
+        <td className="py-2.5 px-4 text-center text-slate-400">—</td>
+        <td className="py-2.5 px-4 text-right">
+          <span className="font-bold text-slate-900 dark:text-white text-xs">
+            {formatINR(inv)}
+          </span>
+        </td>
+        <td className="py-2.5 px-5 text-right">
+          <div className="flex items-center justify-end gap-1.5">
+            <span className="font-bold text-slate-900 dark:text-white text-xs mr-1">
+              {formatINR(cur)}
+            </span>
+            <button onClick={() => handleSaveInlineEdit(entry)} className="p-1 rounded bg-amber-600 hover:bg-amber-700 text-white" title="Save">
+              <Check className="w-3.5 h-3.5" />
+            </button>
+            <button onClick={() => setInlineEditingId(null)} className="p-1 rounded bg-slate-200 dark:bg-slate-600 text-slate-600 dark:text-slate-200 hover:bg-slate-300" title="Cancel">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  };
 
   const renderMarketRow = (entry) => {
     // Always compute invested from qty × avg price (never trust stale investedAmount)
@@ -752,11 +976,13 @@ const HoldingsTableModal = ({
                 const isEditing = inlineEditingId === entry._id;
 
                 if (isEditing) {
+                  if (isGoldMode) return renderGoldEditRow(entry);
                   return isMarketMode
                     ? renderMarketEditRow(entry)
                     : renderManualEditRow(entry);
                 }
 
+                if (isGoldMode) return renderGoldRow(entry);
                 return isMarketMode
                   ? renderMarketRow(entry)
                   : renderManualRow(entry);

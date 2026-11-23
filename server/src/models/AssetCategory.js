@@ -14,7 +14,7 @@ const entrySchema = new mongoose.Schema({
   },
   subCategory: {
     type: String,
-    enum: ['STOCKS', 'MUTUAL_FUNDS', 'ETFS', 'OTHER'],
+    enum: ['STOCKS', 'MUTUAL_FUNDS', 'ETFS', 'GOLD', 'OTHER'],
     default: 'OTHER',
   },
   instrumentId: {
@@ -30,6 +30,8 @@ const entrySchema = new mongoose.Schema({
   // Holding metrics
   quantity: { type: Number, default: 0 },
   averageBuyPrice: { type: Number, default: 0 },
+  grams: { type: Number, default: 0 },
+  pricePerGram: { type: Number, default: 0 },
   units: { type: Number, default: 0 },
   averageNAV: { type: Number, default: 0 },
   purchaseDate: { type: Date, default: null },

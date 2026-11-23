@@ -201,7 +201,23 @@ async function persistDiscoveredInstruments(instruments) {
   }
 }
 
-const { fetchStockPrice, fetchMutualFundNAV } = require('../services/priceService');
+const { fetchStockPrice, fetchMutualFundNAV, fetchGoldPrice } = require('../services/priceService');
+
+/**
+ * GET /api/instruments/gold-price — Get latest live gold price per gram in INR
+ */
+router.get('/gold-price', async (req, res) => {
+  try {
+    const goldData = await fetchGoldPrice();
+    res.json({
+      success: true,
+      ...goldData,
+    });
+  } catch (error) {
+    console.error('Error fetching live gold price:', error.message);
+    res.status(500).json({ error: 'Failed to fetch live gold price' });
+  }
+});
 
 /**
  * GET /api/instruments/live-price
@@ -210,6 +226,23 @@ const { fetchStockPrice, fetchMutualFundNAV } = require('../services/priceServic
 router.get('/live-price', async (req, res) => {
   try {
     const { symbol = '', type = '', exchange = 'NSE', name = '' } = req.query;
+
+    if (type === 'GOLD' || symbol.toUpperCase() === 'GOLD' || name.toLowerCase().includes('gold')) {
+      const goldData = await fetchGoldPrice();
+      if (goldData && goldData.price > 0) {
+        return res.json({
+          success: true,
+          price: goldData.price,
+          latestPrice: goldData.latestPrice,
+          previousClose: goldData.previousClose,
+          change: goldData.change,
+          changePercent: goldData.changePercent,
+          unit: 'gm',
+          type: 'GOLD',
+          currency: 'INR',
+        });
+      }
+    }
 
     if (type === 'MUTUAL_FUND' || name.toLowerCase().includes('fund') || name.toLowerCase().includes('direct') || name.toLowerCase().includes('regular')) {
       const mfData = await fetchMutualFundNAV(name || symbol, symbol);

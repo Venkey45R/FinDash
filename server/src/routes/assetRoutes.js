@@ -90,7 +90,7 @@ router.post('/sync-prices', async (req, res) => {
 router.post('/investment', async (req, res) => {
   try {
     const {
-      type, // 'STOCK' | 'MUTUAL_FUND' | 'ETF' | 'OTHER'
+      type, // 'STOCK' | 'MUTUAL_FUND' | 'ETF' | 'GOLD' | 'OTHER'
       instrumentId,
       name,
       symbol,
@@ -105,6 +105,9 @@ router.post('/investment', async (req, res) => {
       investedAmount,
       currentValue,
       purchaseDate,
+      // Gold-specific fields
+      grams,
+      pricePerGram,
     } = req.body;
 
     if (!name || !name.trim()) {
@@ -147,6 +150,7 @@ router.post('/investment', async (req, res) => {
     if (type === 'STOCK') finalSubCategory = 'STOCKS';
     else if (type === 'MUTUAL_FUND') finalSubCategory = 'MUTUAL_FUNDS';
     else if (type === 'ETF') finalSubCategory = 'ETFS';
+    else if (type === 'GOLD') finalSubCategory = 'GOLD';
 
     let finalInvested = 0;
     let finalCurrent = 0;
@@ -155,8 +159,15 @@ router.post('/investment', async (req, res) => {
     const numPrice = Number(averageBuyPrice) || 0;
     const numUnits = Number(units) || 0;
     const numNav = Number(averageNAV) || 0;
+    const numGrams = Number(grams) || 0;
+    const numPricePerGram = Number(pricePerGram) || 0;
 
-    if (type === 'STOCK' || type === 'ETF') {
+    if (type === 'GOLD') {
+      if (numGrams <= 0) return res.status(400).json({ error: 'Grams must be greater than 0' });
+      if (numPricePerGram <= 0) return res.status(400).json({ error: 'Price per gram must be greater than 0' });
+      finalInvested = parseFloat((numGrams * numPricePerGram).toFixed(2));
+      finalCurrent = Number(currentValue) || finalInvested;
+    } else if (type === 'STOCK' || type === 'ETF') {
       if (numQty <= 0) return res.status(400).json({ error: 'Quantity must be greater than 0' });
       if (numPrice <= 0) return res.status(400).json({ error: 'Average buy price must be greater than 0' });
       finalInvested = parseFloat((numQty * numPrice).toFixed(2));
@@ -192,10 +203,26 @@ router.post('/investment', async (req, res) => {
     }
 
     if (existingEntry) {
-      const isStockOrETF = type === 'STOCK' || type === 'ETF' || existingEntry.quantity > 0;
-      const isMF = type === 'MUTUAL_FUND' || existingEntry.units > 0;
+      const isGold = type === 'GOLD' || existingEntry.subCategory === 'GOLD' || existingEntry.grams > 0;
+      const isStockOrETF = !isGold && (type === 'STOCK' || type === 'ETF' || existingEntry.quantity > 0);
+      const isMF = !isGold && (type === 'MUTUAL_FUND' || existingEntry.units > 0);
 
-      if (isStockOrETF && numQty > 0) {
+      if (isGold && numGrams > 0) {
+        const oldGrams = existingEntry.grams || 0;
+        const oldInvested = existingEntry.investedAmount || 0;
+        const newTotalGrams = oldGrams + numGrams;
+        const newTotalInvested = oldInvested + finalInvested;
+        const newAvgPricePerGram = newTotalGrams > 0 ? parseFloat((newTotalInvested / newTotalGrams).toFixed(2)) : numPricePerGram;
+
+        existingEntry.grams = newTotalGrams;
+        existingEntry.quantity = newTotalGrams;
+        existingEntry.investedAmount = newTotalInvested;
+        existingEntry.pricePerGram = newAvgPricePerGram;
+        existingEntry.averageBuyPrice = newAvgPricePerGram;
+        existingEntry.currentValue = (existingEntry.currentValue || oldInvested) + finalCurrent;
+        existingEntry.subCategory = 'GOLD';
+        existingEntry.valuationType = 'MARKET';
+      } else if (isStockOrETF && numQty > 0) {
         const oldQty = existingEntry.quantity || 0;
         const oldInvested = existingEntry.investedAmount || 0;
         const newTotalQty = oldQty + numQty;
@@ -235,15 +262,17 @@ router.post('/investment', async (req, res) => {
       name: name.trim(),
       investedAmount: finalInvested,
       currentValue: finalCurrent,
-      valuationType: type === 'OTHER' ? 'MANUAL' : 'MARKET',
+      valuationType: (type === 'OTHER') ? 'MANUAL' : 'MARKET',
       subCategory: finalSubCategory,
       instrumentId: instrumentId || null,
       symbol: symbol || '',
-      exchange: exchange || 'NSE',
+      exchange: exchange || (type === 'GOLD' ? '' : 'NSE'),
       isin: isin || '',
       plan: plan || '',
-      quantity: numQty,
-      averageBuyPrice: numPrice,
+      quantity: type === 'GOLD' ? numGrams : numQty,
+      averageBuyPrice: type === 'GOLD' ? numPricePerGram : numPrice,
+      grams: numGrams,
+      pricePerGram: numPricePerGram,
       units: numUnits,
       averageNAV: numNav,
       purchaseDate: purchaseDate ? new Date(purchaseDate) : new Date(),
@@ -375,6 +404,12 @@ router.put('/:categoryId/entries/:entryId', async (req, res) => {
       averageNAV,
       subCategory,
       symbol,
+      // Gold-specific
+      grams,
+      pricePerGram,
+      isSip,
+      sipAmount,
+      sipDate,
     } = req.body;
 
     const category = await AssetCategory.findById(categoryId);
@@ -416,6 +451,33 @@ router.put('/:categoryId/entries/:entryId', async (req, res) => {
     if (currentValue !== undefined) entry.currentValue = Number(currentValue) || 0;
     if (subCategory !== undefined) entry.subCategory = subCategory;
     if (symbol !== undefined) entry.symbol = symbol;
+
+    // Gold-specific fields
+    if (grams !== undefined) {
+      const numGrams = Number(grams);
+      if (numGrams < 0) return res.status(400).json({ error: 'Grams cannot be negative' });
+      entry.grams = numGrams || 0;
+      entry.quantity = numGrams || 0; // keep quantity in sync
+    }
+    if (pricePerGram !== undefined) {
+      const numPpg = Number(pricePerGram);
+      if (numPpg < 0) return res.status(400).json({ error: 'Price per gram cannot be negative' });
+      entry.pricePerGram = numPpg || 0;
+      entry.averageBuyPrice = numPpg || 0; // keep averageBuyPrice in sync
+    }
+    // Recalculate investedAmount for gold if grams/pricePerGram changed
+    if ((grams !== undefined || pricePerGram !== undefined) && entry.subCategory === 'GOLD') {
+      const g = entry.grams || 0;
+      const ppg = entry.pricePerGram || 0;
+      if (g > 0 && ppg > 0 && investedAmount === undefined) {
+        entry.investedAmount = parseFloat((g * ppg).toFixed(2));
+      }
+    }
+
+    // SIP-related fields (may also be passed through for MFs)
+    if (isSip !== undefined) entry.isSip = Boolean(isSip);
+    if (sipAmount !== undefined) entry.sipAmount = Number(sipAmount) || 0;
+    if (sipDate !== undefined) entry.sipDate = Number(sipDate) || 1;
 
     await category.save();
     res.json({ category: category.toObject(), entry: entry.toObject() });

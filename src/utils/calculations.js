@@ -7,8 +7,14 @@
  * Get the current market value of an entry.
  */
 export const getEntryValue = (entry) => {
+  if (entry?.grams && (entry?.latestPrice || entry?.currentPrice)) {
+    return Number(entry.grams) * Number(entry.latestPrice || entry.currentPrice);
+  }
   if (entry?.currentValue !== undefined && entry?.currentValue !== null && !isNaN(entry.currentValue) && Number(entry.currentValue) > 0) {
     return Number(entry.currentValue);
+  }
+  if (entry?.grams && (entry?.pricePerGram || entry?.averageBuyPrice)) {
+    return Number(entry.grams) * Number(entry.pricePerGram || entry.averageBuyPrice);
   }
   if (entry?.quantity && entry?.averageBuyPrice) {
     return Number(entry.quantity) * Number(entry.averageBuyPrice);
@@ -23,6 +29,9 @@ export const getEntryValue = (entry) => {
  * Get the invested (cost) value of an entry.
  */
 export const getEntryInvested = (entry) => {
+  if (entry?.grams && (entry?.pricePerGram || entry?.averageBuyPrice)) {
+    return Number(entry.grams) * Number(entry.pricePerGram || entry.averageBuyPrice);
+  }
   if (entry?.quantity && entry?.averageBuyPrice) {
     return Number(entry.quantity) * Number(entry.averageBuyPrice);
   }
@@ -233,6 +242,8 @@ export const groupCategoryEntries = (entries = [], categoryName = '') => {
       iconKey = 'ETFS';
     }
 
+    const grams = Number(entry.grams) || Number(entry.quantity) || 0;
+
     return {
       key: entry._id || entry.name,
       label: entry.name,
@@ -240,6 +251,7 @@ export const groupCategoryEntries = (entries = [], categoryName = '') => {
       entries: [entry],
       total: val,
       invested: inv,
+      grams: iconKey === 'GOLD' ? grams : 0,
       isDirectEntry: true,
       entry: entry,
     };
